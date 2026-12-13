@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>行李打包最佳化（背包問題） | Packing Optimizer</title>
+<style>
+:root{--bg:#f2f5f7;--card:#fff;--ink:#1e2a30;--mut:#68787f;--acc:#0f6f8f;--acc2:#c2571b;--line:#dde6ea;--bad:#b3261e;--good:#2e7d32}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"PingFang TC","Microsoft JhengHei",system-ui,sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{background:linear-gradient(135deg,#0b3d52,#0f6f8f);color:#fff;padding:22px 16px 18px}
+header h1{margin:0;font-size:1.45rem}
+header p{margin:6px 0 0;opacity:.92;font-size:.92rem;max-width:780px}
+main{max-width:980px;margin:0 auto;padding:14px 12px 40px;display:grid;gap:14px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+h2{margin:0 0 10px;font-size:1.08rem}
+h3{margin:14px 0 6px;font-size:.98rem}
+.small{font-size:.85rem;color:var(--mut)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+label{font-size:.88rem;display:grid;gap:3px}
+input,select,textarea{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);max-width:100%}
+textarea{width:100%;min-height:70px}
+button{font:inherit;border:0;border-radius:9px;padding:9px 14px;background:var(--acc);color:#fff;cursor:pointer}
+button.ghost{background:#e7eff2;color:var(--ink)}
+button.small-btn{padding:4px 9px;font-size:.82rem}
+button:active{transform:translateY(1px)}
+.grid{display:grid;gap:10px}
+@media(min-width:720px){.grid2{grid-template-columns:1fr 1fr}.grid3{grid-template-columns:repeat(3,1fr)}.grid4{grid-template-columns:repeat(4,1fr)}}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+th,td{padding:6px 7px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+td input[type=number]{width:76px;padding:5px 7px}
+td input[type=text]{width:130px;padding:5px 7px}
+.tblwrap{overflow-x:auto}
+.bar{height:16px;background:#e7eff2;border-radius:8px;overflow:hidden;margin:4px 0 10px;position:relative}
+.bar i{display:block;height:100%;background:var(--acc)}
+.bar.vol i{background:var(--acc2)}
+.bar.over i{background:var(--bad)}
+.big{font-size:1.6rem;font-weight:800;color:var(--acc)}
+.warn{color:var(--bad);font-weight:600}
+.good{color:var(--good)}
+.tag{display:inline-block;background:#e7eff2;border-radius:20px;padding:1px 8px;font-size:.76rem}
+.tag.must{background:#fbe3d5;color:#8a3c0d}
+ul{margin:6px 0;padding-left:20px}
+footer{max-width:980px;margin:0 auto;padding:0 16px 34px;color:var(--mut);font-size:.83rem}
+</style>
+</head>
+<body>
+<header>
+  <h1>🧳 行李打包最佳化</h1>
+  <p>行李箱裝不下全部東西時，到底該捨棄哪幾件？這是經典的 0/1 背包問題（knapsack）：每件物品有重量、體積與「重要程度」價值，在重量與體積雙重上限內，找出總價值最高的組合。本頁用真正的二維動態規劃（2D DP）求最佳解，不是貪婪猜測。</p>
+</header>
+<main>
+  <section>
+    <h2>⚠️ 估計值聲明</h2>
+    <p class="small">預設物品的重量與體積都是粗略估計（例如一件 T 恤約 0.2 kg / 1.5 L），實際依材質、尺寸、摺法差異很大，請依你的物品修改。航空公司行李限額為常見方案的約略值，各家航空、航線、票種規定不同，出發前務必查你搭乘航空公司的最新規定；超重費與登機箱尺寸限制（長寬高）不在本工具計算範圍內——體積裝得下不代表尺寸合規。價值（優先級）是你主觀給的分數，DP 只保證「在你給的數字下」最佳。</p>
+  </section>
+
+  <section>
+    <h2>✈️ 行李限額</h2>
+    <div class="grid grid3">
+      <label>航空／行李方案（約略值）
+        <select id="airline"></select>
+      </label>
+      <label>重量上限（kg）<input id="cap-weight" type="number" min="0.5" max="60" step="0.5" value="23"></label>
+      <label>體積上限（L）<input id="cap-volume" type="number" min="1" max="200" step="1" value="70"></label>
+    </div>
+    <p class="small" id="airline-note"></p>
+    <div class="row" style="margin-top:8px">
+      <span class="small">行程範本：</span>
+      <span id="preset-btns" class="row"></span>
+    </div>
+  </section>
+
+  <section>
+    <h2>🎒 物品清單（<span id="item-count">0</span> 種）</h2>
+    <p class="small">價值 1–100 代表「多想帶它」；勾選「必帶」的物品會強制放入（先扣掉限額），其餘由 DP 挑選。重量／體積皆為估計，請自行調整。</p>
+    <div class="tblwrap"><table>
+      <thead><tr><th>名稱</th><th>重量 kg</th><th>體積 L</th><th>價值</th><th>數量</th><th>必帶</th><th></th></tr></thead>
+      <tbody id="item-rows"></tbody>
+    </table></div>
+    <h3>➕ 新增物品</h3>
+    <div class="grid grid4">
+      <label>名稱<input id="f-name" placeholder="例：相機"></label>
+      <label>重量（kg）<input id="f-weight" type="number" min="0" step="0.1" value="0.5"></label>
+      <label>體積（L）<input id="f-volume" type="number" min="0" step="0.5" value="2"></label>
+      <label>價值 1–100<input id="f-value" type="number" min="1" max="100" step="1" value="50"></label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="btn-add">加入清單</button>
+      <button class="ghost" id="btn-clear">清空清單</button>
+      <span class="small" id="add-msg"></span>
+    </div>
+  </section>
+
+  <section>
+    <h2>🧮 最佳打包結果</h2>
+    <div class="row"><button id="btn-solve">重新計算最佳組合</button>
+    <span class="small">修改清單或限額後會自動重算。</span></div>
+    <div id="result" style="margin-top:12px"></div>
+  </section>
+
+  <section>
+    <h2>💾 匯出／匯入</h2>
+    <p class="small">清單存在瀏覽器 localStorage。匯出 JSON 可備份；匯入會覆蓋目前清單與限額。</p>
+    <textarea id="io-text" placeholder="匯出的 JSON 會出現在這裡；或把 JSON 貼進來再按匯入"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button class="ghost" id="btn-export">匯出 JSON</button>
+      <button class="ghost" id="btn-import">匯入 JSON</button>
+      <span class="small" id="io-msg"></span>
+    </div>
+  </section>
+</main>
+<footer>
+  <p>免責聲明：本工具僅供打包規劃參考。物品重量與體積、航空行李限額皆為估計／約略值，實際規定依各航空公司、航線與票種而異，請以航空公司官方公告為準；本工具不計算行李箱長寬高尺寸限制、液體限制（登機 100 ml 規則）、危險物品與海關規定。資料僅儲存於你的瀏覽器 localStorage，不會上傳。</p>
+</footer>
+
+<script>
+"use strict";
+/* ============ 預設資料（皆為估計值） ============ */
+var AIRLINES = [
+  { id:"checked23", name:"一般托運 23 kg（經濟艙常見）", weightKg:23, volumeL:70, note:"多數傳統航空經濟艙托運一件 23 kg；體積 70 L 約為 28 吋行李箱的約略容量，尺寸上限（長+寬+高）各家不同。" },
+  { id:"checked32", name:"托運 32 kg（商務艙／加購）", weightKg:32, volumeL:90, note:"商務艙或加購方案常見 32 kg 上限；32 kg 也是多數機場人工搬運的單件上限。" },
+  { id:"budget20", name:"廉價航空托運 20 kg", weightKg:20, volumeL:65, note:"廉航托運常見 20 kg 加購方案，超重費通常很貴，請預留緩衝。" },
+  { id:"budget15", name:"廉價航空托運 15 kg", weightKg:15, volumeL:55, note:"廉航輕量加購方案常見 15 kg。" },
+  { id:"carry7", name:"隨身登機 7 kg", weightKg:7, volumeL:35, note:"許多航空隨身行李限 7 kg（部分廉航含個人物品合計）；另有尺寸與液體 100 ml 限制，本工具未計算。" },
+  { id:"carry10", name:"隨身登機 10 kg", weightKg:10, volumeL:40, note:"部分航空隨身行李限 10 kg；尺寸與液體限制另計。" },
+  { id:"custom", name:"自訂限額", weightKg:null, volumeL:null, note:"自行輸入重量與體積上限。" }
+];
+
+/* 行程範本：[名稱, 重量kg, 體積L, 價值, 數量, 必帶] —— 重量/體積為估計 */
+var PRESETS = {
+  "城市旅遊 4 天": [
+    ["護照／證件",0.1,0.2,100,1,1],["手機充電器",0.15,0.3,95,1,1],["行動電源",0.25,0.4,85,1,0],
+    ["T 恤",0.2,1.5,60,4,0],["長褲",0.45,2.5,65,2,0],["內衣褲襪",0.1,0.6,80,4,1],
+    ["薄外套",0.5,3,70,1,0],["睡衣",0.3,1.8,45,1,0],["盥洗包",0.6,2,75,1,0],
+    ["相機",0.8,2.5,55,1,0],["雨傘",0.35,1,50,1,0],["水壺",0.3,1.2,40,1,0],
+    ["書",0.4,1.2,30,1,0],["伴手禮預留空間（空袋）",0.2,5,35,1,0],["藥品包",0.2,0.8,90,1,1]
+  ],
+  "海島度假": [
+    ["護照／證件",0.1,0.2,100,1,1],["泳衣",0.2,1,90,2,1],["防曬乳",0.25,0.3,85,1,1],
+    ["太陽眼鏡",0.05,0.3,70,1,0],["沙灘巾",0.5,3,55,1,0],["短褲",0.25,1.5,65,3,0],
+    ["背心／T 恤",0.15,1.2,60,4,0],["涼鞋",0.4,2.5,60,1,0],["防水袋",0.15,0.8,65,1,0],
+    ["浮潛面鏡",0.5,3.5,45,1,0],["草帽",0.2,4,40,1,0],["蘆薈膠",0.3,0.4,50,1,0],
+    ["手機防水殼",0.08,0.3,75,1,0],["薄襯衫",0.25,1.5,50,2,0]
+  ],
+  "商務出差": [
+    ["護照／證件",0.1,0.2,100,1,1],["筆電",1.6,3,100,1,1],["筆電充電器",0.4,0.8,95,1,1],
+    ["西裝外套",0.9,5,85,1,1],["襯衫",0.3,1.8,80,3,0],["西裝褲",0.5,2.5,80,2,0],
+    ["皮鞋",0.9,4,75,1,0],["領帶",0.05,0.2,55,2,0],["盥洗包",0.6,2,70,1,0],
+    ["內衣褲襪",0.1,0.6,80,3,1],["簡報資料夾",0.5,1.5,60,1,0],["名片盒",0.15,0.3,65,1,0],
+    ["降噪耳機",0.3,1.2,50,1,0],["運動服＋跑鞋",1.1,6,35,1,0]
+  ],
+  "登山健行": [
+    ["登山背包（本體）",1.4,8,100,1,1],["登山鞋（穿著外備用襪）",0.3,1.5,85,2,1],
+    ["防水外套",0.45,2.5,95,1,1],["保暖中層",0.5,3.5,90,1,1],["排汗衣",0.18,1.2,75,3,0],
+    ["登山褲",0.45,2.5,80,2,0],["頭燈",0.12,0.3,88,1,1],["水袋 2L",0.2,2.2,85,1,1],
+    ["行動糧",0.8,2,80,1,0],["急救包",0.4,1.2,92,1,1],["登山杖",0.55,2,60,1,0],
+    ["睡袋",1.1,7,70,1,0],["睡墊",0.6,4,55,1,0],["爐具＋鍋具",0.7,3,50,1,0],
+    ["相機",0.9,3,40,1,0],["備用電池",0.1,0.2,65,2,0]
+  ],
+  "冬季滑雪": [
+    ["護照／證件",0.1,0.2,100,1,1],["滑雪外套",1.2,7,95,1,1],["滑雪褲",0.9,5,92,1,1],
+    ["保暖底層衣褲",0.4,2,90,2,1],["滑雪手套",0.25,1.2,88,1,1],["毛帽＋圍脖",0.2,1,80,1,0],
+    ["滑雪襪",0.12,0.6,85,3,0],["雪鏡",0.2,1.5,75,1,0],["暖暖包",0.3,0.8,60,1,0],
+    ["日常衣物",0.3,2,55,3,0],["盥洗包",0.6,2,65,1,0],["護唇膏＋保濕",0.15,0.3,70,1,0],
+    ["雪靴（非滑雪用）",1.3,7,50,1,0],["相機",0.8,2.5,45,1,0]
+  ]
+};
+
+/* ============ 狀態 ============ */
+var LS_KEY = "packing-optimizer-v1";
+var state = { items: [], capWeight: 23, capVolume: 70, airlineId: "checked23" };
+var uid = 1;
+function clamp(v, lo, hi){ return Math.min(hi, Math.max(lo, v)); }
+function round2(v){ return Math.round(v * 100) / 100; }
+
+function normalizeItem(raw){
+  if (!raw || typeof raw !== "object") return null;
+  return {
+    id: raw.id != null ? String(raw.id) : "pk" + (uid++),
+    name: String(raw.name || "未命名物品").slice(0, 60),
+    weight: clamp(+raw.weight || 0, 0, 100),
+    volume: clamp(+raw.volume || 0, 0, 500),
+    value: clamp(Math.round(+raw.value || 1), 1, 100),
+    qty: clamp(Math.round(+raw.qty || 1), 1, 50),
+    mustHave: !!raw.mustHave
+  };
+}
+function save(){
+  try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch(e){}
+}
+function load(){
+  try {
+    var raw = localStorage.getItem(LS_KEY);
+    if (!raw) return false;
+    var d = JSON.parse(raw);
+    if (!d || !Array.isArray(d.items)) return false;
+    state.items = d.items.map(normalizeItem).filter(Boolean);
+    state.capWeight = clamp(+d.capWeight || 23, 0.5, 60);
+    state.capVolume = clamp(+d.capVolume || 70, 1, 200);
+    state.airlineId = d.airlineId || "custom";
+    return true;
+  } catch(e){ return false; }
+}
+function loadPreset(name){
+  var rows = PRESETS[name];
+  if (!rows) return 0;
+  state.items = rows.map(function(r, i){
+    return normalizeItem({ id: "preset-" + i, name: r[0], weight: r[1], volume: r[2],
+                           value: r[3], qty: r[4], mustHave: !!r[5] });
+  });
+  save();
+  return state.items.length;
+}
+function addItem(raw){
+  var it = normalizeItem(raw);
+  if (!it) return null;
+  if (state.items.some(function(x){ return x.id === it.id; })) it.id = "pk" + (uid++) + "-" + Date.now();
+  state.items.push(it); save(); return it;
+}
+function removeItem(id){
+  var before = state.items.length;
+  state.items = state.items.filter(function(x){ return x.id !== id; });
+  if (state.items.length !== before) save();
+  return state.items.length !== before;
+}
+function exportJSON(){
+  return JSON.stringify({ app: "packing-optimizer", version: 1, items: state.items,
+    capWeight: state.capWeight, capVolume: state.capVolume, airlineId: state.airlineId }, null, 2);
+}
+function importJSON(text){
+  var d = JSON.parse(text);
+  var arr = Array.isArray(d) ? d : d.items;
+  if (!Array.isArray(arr)) throw new Error("格式不正確：找不到 items 陣列");
+  var items = arr.map(normalizeItem).filter(Boolean);
+  var seen = {};
+  items.forEach(function(it){ if (seen[it.id]) it.id = it.id + "-" + (uid++); seen[it.id] = 1; });
+  state.items = items;
+  if (!Array.isArray(d)){
+    if (d.capWeight != null) state.capWeight = clamp(+d.capWeight || 23, 0.5, 60);
+    if (d.capVolume != null) state.capVolume = clamp(+d.capVolume || 70, 1, 200);
+    if (d.airlineId) state.airlineId = d.airlineId;
+  }
+  save();
+  return items.length;
+}
+
+/* ============ 核心：0/1 背包二維 DP ============
+   重量與體積離散化：重量步進 wStep、體積步進 vStep 依容量自適應，
+   使格子數受控（重量單位 ≤ 460、體積單位 ≤ 360）。
+   物品重量/體積向上取整（ceil）到單位——保證 DP 解在真實數值下不超限（保守）。
+   必帶物品先強制放入並扣減容量；若必帶本身超限，回報 infeasible。
+   數量 qty 展開為多個 0/1 副本。
+   回傳最佳選取、總價值/重量/體積、被留下物品與原因、敏感度（多 1kg/多 5L 的邊際價值）。 */
+function chooseSteps(capW, capV){
+  var wSteps = [0.05, 0.1, 0.2, 0.25, 0.5];
+  var vSteps = [0.25, 0.5, 1, 2];
+  var wStep = wSteps[wSteps.length - 1], vStep = vSteps[vSteps.length - 1];
+  for (var i = 0; i < wSteps.length; i++) if (capW / wSteps[i] <= 460){ wStep = wSteps[i]; break; }
+  for (var j = 0; j < vSteps.length; j++) if (capV / vSteps[j] <= 360){ vStep = vSteps[j]; break; }
+  return { wStep: wStep, vStep: vStep };
+}
+
+function solveKnapsack(items, capWeight, capVolume){
+  capWeight = Math.max(0, +capWeight || 0);
+  capVolume = Math.max(0, +capVolume || 0);
+  var norm = (items || []).map(normalizeItem).filter(Boolean);
+
+  /* 展開數量、區分必帶 */
+  var must = [], optional = [];
+  norm.forEach(function(it){
+    for (var q = 0; q < it.qty; q++){
+      var copy = { id: it.id, name: it.name, weight: it.weight, volume: it.volume,
+                   value: it.value, mustHave: it.mustHave, copyIndex: q };
+      (it.mustHave ? must : optional).push(copy);
+    }
+  });
+  var mustWeight = must.reduce(function(a,x){ return a + x.weight; }, 0);
+  var mustVolume = must.reduce(function(a,x){ return a + x.volume; }, 0);
+  var mustValue  = must.reduce(function(a,x){ return a + x.value; }, 0);
+  var infeasible = mustWeight > capWeight + 1e-9 || mustVolume > capVolume + 1e-9;
+
+  var remW = Math.max(0, capWeight - mustWeight);
+  var remV = Math.max(0, capVolume - mustVolume);
+
+  var steps = chooseSteps(Math.max(remW, 0.01), Math.max(remV, 0.01));
+  var W = Math.floor(remW / steps.wStep + 1e-9);
+  var V = Math.floor(remV / steps.vStep + 1e-9);
+  var cols = V + 1, cells = (W + 1) * cols;
+
+  /* 離散化（ceil 保守）；零重量/零體積物品單位為 0，DP 仍正確處理 */
+  var units = optional.map(function(x){
+    return { w: Math.ceil(x.weight / steps.wStep - 1e-9),
+             v: Math.ceil(x.volume / steps.vStep - 1e-9), value: x.value };
+  });
+
+  /* DP：dp[w][v] = 最大價值。逐件更新需用上一層快照避免重複取用；
+     keep[i] 記錄第 i 件在每個格子是否被取，用於回溯。 */
+  var dp = new Float64Array(cells);
+  var keep = [];
+  for (var i = 0; i < optional.length; i++){
+    var uw = units[i].w, uv = units[i].v, val = units[i].value;
+    var prev = dp.slice();
+    var take = new Uint8Array(cells);
+    if (uw <= W && uv <= V){
+      for (var w = uw; w <= W; w++){
+        var rowOff = w * cols, prevRowOff = (w - uw) * cols;
+        for (var v = uv; v <= V; v++){
+          var cand = prev[prevRowOff + (v - uv)] + val;
+          if (cand > dp[rowOff + v]){ dp[rowOff + v] = cand; take[rowOff + v] = 1; }
+        }
+      }
+    }
+    keep.push(take);
+  }
+  /* 回溯最佳解 */
+  var chosenIdx = [], cw = W, cv = V;
+  for (var k = optional.length - 1; k >= 0; k--){
+    if (keep[k][cw * cols + cv]){
+      chosenIdx.push(k);
+      cw -= units[k].w; cv -= units[k].v;
+    }
+  }
+  chosenIdx.reverse();
+  var chosenSet = {};
+  chosenIdx.forEach(function(idx){ chosenSet[idx] = 1; });
+
+  var selected = must.slice();
+  var leftOut = [];
+  optional.forEach(function(x, idx){
+    if (chosenSet[idx]) selected.push(x); else leftOut.push(x);
+  });
+
+  var totalWeight = selected.reduce(function(a,x){ return a + x.weight; }, 0);
+  var totalVolume = selected.reduce(function(a,x){ return a + x.volume; }, 0);
+  var totalValue  = selected.reduce(function(a,x){ return a + x.value; }, 0);
+  var allValue = norm.reduce(function(a,x){ return a + x.value * x.qty; }, 0);
+
+  /* 被留下的原因分析（以真實剩餘空間判斷） */
+  var slackW = capWeight - totalWeight, slackV = capVolume - totalVolume;
+  var leftOutReasons = leftOut.map(function(x){
+    var reason, detail;
+    if (x.weight > capWeight + 1e-9 || x.volume > capVolume + 1e-9){
+      reason = "單件就超限";
+      detail = "本身 " + x.weight + " kg / " + x.volume + " L，已超過行李上限，永遠裝不下。";
+    } else if (x.weight <= slackW + 1e-9 && x.volume <= slackV + 1e-9){
+      reason = "離散化取捨";
+      detail = "真實剩餘空間其實塞得下，但 DP 以 " + steps.wStep + " kg / " + steps.vStep +
+               " L 為單位向上取整後被擠掉——可以手動塞入。";
+    } else {
+      var dens = x.value / Math.max(0.01, x.weight);
+      reason = "空間被更高價值組合佔用";
+      detail = "需要 " + x.weight + " kg / " + x.volume + " L，剩餘只有 " +
+               round2(Math.max(0, slackW)) + " kg / " + round2(Math.max(0, slackV)) +
+               " L；其價值密度約 " + Math.round(dens) + " 分/kg，DP 判斷把空間留給其他組合總價值更高。";
+    }
+    return { id: x.id, name: x.name, weight: x.weight, volume: x.volume, value: x.value,
+             copyIndex: x.copyIndex, reason: reason, detail: detail };
+  });
+
+  /* 敏感度：重跑 DP 估計「多給一點容量能多拿多少價值」（必帶已扣除，僅看可選物品） */
+  var sensitivity = null;
+  if (!infeasible && optional.length){
+    var plusW = solveValueOnly(optional, remW + 1, remV);
+    var plusV = solveValueOnly(optional, remW, remV + 5);
+    var baseOptValue = totalValue - mustValue;
+    sensitivity = {
+      plus1kg: Math.max(0, plusW - baseOptValue),
+      plus5L: Math.max(0, plusV - baseOptValue)
+    };
+  }
+
+  /* 依 id 彙總選取數量，方便 UI 顯示 */
+  var selectedById = {}, leftById = {};
+  selected.forEach(function(x){ selectedById[x.id] = (selectedById[x.id] || 0) + 1; });
+  leftOut.forEach(function(x){ leftById[x.id] = (leftById[x.id] || 0) + 1; });
+
+  return {
+    selected: selected, leftOut: leftOut, leftOutReasons: leftOutReasons,
+    selectedById: selectedById, leftById: leftById,
+    totalWeight: round2(totalWeight), totalVolume: round2(totalVolume), totalValue: totalValue,
+    allValue: allValue, valueCapturedPct: allValue ? Math.round(totalValue / allValue * 1000) / 10 : 100,
+    capWeight: capWeight, capVolume: capVolume,
+    weightFillPct: capWeight ? Math.round(totalWeight / capWeight * 1000) / 10 : 0,
+    volumeFillPct: capVolume ? Math.round(totalVolume / capVolume * 1000) / 10 : 0,
+    slackWeight: round2(slackW), slackVolume: round2(slackV),
+    mustWeight: round2(mustWeight), mustVolume: round2(mustVolume), mustValue: mustValue,
+    infeasible: infeasible,
+    efficiencyPerKg: totalWeight > 0 ? Math.round(totalValue / totalWeight * 10) / 10 : null,
+    efficiencyPerL: totalVolume > 0 ? Math.round(totalValue / totalVolume * 10) / 10 : null,
+    discretization: { wStep: steps.wStep, vStep: steps.vStep, weightUnits: W, volumeUnits: V },
+    sensitivity: sensitivity
+  };
+}
+/* 只求最佳價值（敏感度用），同樣 2D DP 但不回溯 */
+function solveValueOnly(optional, remW, remV){
+  var steps = chooseSteps(Math.max(remW, 0.01), Math.max(remV, 0.01));
+  var W = Math.floor(remW / steps.wStep + 1e-9), V = Math.floor(remV / steps.vStep + 1e-9);
+  var cols = V + 1;
+  var dp = new Float64Array((W + 1) * cols);
+  optional.forEach(function(x){
+    var uw = Math.ceil(x.weight / steps.wStep - 1e-9);
+    var uv = Math.ceil(x.volume / steps.vStep - 1e-9);
+    if (uw > W || uv > V) return;
+    var prev = dp.slice();
+    for (var w = uw; w <= W; w++)
+      for (var v = uv; v <= V; v++){
+        var cand = prev[(w - uw) * cols + (v - uv)] + x.value;
+        if (cand > dp[w * cols + v]) dp[w * cols + v] = cand;
+      }
+  });
+  return dp[W * cols + V];
+}
+
+/* ============ UI ============ */
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s).replace(/[&<>"']/g, function(c){
+  return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+
+function renderItems(){
+  $("item-count").textContent = state.items.length;
+  $("item-rows").innerHTML = state.items.map(function(it){
+    return "<tr data-id=\"" + esc(it.id) + "\">" +
+      '<td><input type="text" data-f="name" value="' + esc(it.name) + '"></td>' +
+      '<td><input type="number" data-f="weight" min="0" step="0.05" value="' + it.weight + '"></td>' +
+      '<td><input type="number" data-f="volume" min="0" step="0.25" value="' + it.volume + '"></td>' +
+      '<td><input type="number" data-f="value" min="1" max="100" step="1" value="' + it.value + '"></td>' +
+      '<td><input type="number" data-f="qty" min="1" max="50" step="1" value="' + it.qty + '"></td>' +
+      '<td><input type="checkbox" data-f="mustHave"' + (it.mustHave ? " checked" : "") + "></td>" +
+      '<td><button class="small-btn ghost" data-del="' + esc(it.id) + '">刪除</button></td></tr>';
+  }).join("");
+  $("item-rows").querySelectorAll("input").forEach(function(inp){
+    inp.addEventListener("change", function(){
+      var tr = inp.closest("tr"), id = tr.getAttribute("data-id"), f = inp.getAttribute("data-f");
+      var it = state.items.find(function(x){ return x.id === id; });
+      if (!it) return;
+      if (f === "name") it.name = inp.value.slice(0, 60) || it.name;
+      else if (f === "mustHave") it.mustHave = inp.checked;
+      else if (f === "weight") it.weight = clamp(+inp.value || 0, 0, 100);
+      else if (f === "volume") it.volume = clamp(+inp.value || 0, 0, 500);
+      else if (f === "value") it.value = clamp(Math.round(+inp.value || 1), 1, 100);
+      else if (f === "qty") it.qty = clamp(Math.round(+inp.value || 1), 1, 50);
+      save(); renderResult();
+    });
+  });
+  $("item-rows").querySelectorAll("[data-del]").forEach(function(b){
+    b.addEventListener("click", function(){ removeItem(b.getAttribute("data-del")); renderAll(); });
+  });
+}
+
+function fillBar(label, used, cap, pct, cls){
+  var over = used > cap + 1e-9;
+  return '<div class="small">' + label + "：" + used + " / " + cap + "（" + pct + "%）" +
+    (over ? ' <span class="warn">超限！</span>' : "") + '</div>' +
+    '<div class="bar ' + cls + (over ? " over" : "") + '"><i style="width:' + clamp(pct, 0, 100) + '%"></i></div>';
+}
+
+function renderResult(){
+  state.capWeight = clamp(+$("cap-weight").value || 0, 0, 60);
+  state.capVolume = clamp(+$("cap-volume").value || 0, 0, 200);
+  var r = solveKnapsack(state.items, state.capWeight, state.capVolume);
+  var box = $("result");
+  if (!state.items.length){
+    box.innerHTML = '<p class="small">清單是空的——先載入行程範本或新增物品。</p>';
+    return r;
+  }
+  var html = "";
+  if (r.infeasible){
+    html += '<p class="warn">⚠️ 必帶物品本身就超限：必帶共 ' + r.mustWeight + " kg / " + r.mustVolume +
+      " L，上限 " + r.capWeight + " kg / " + r.capVolume +
+      " L。以下結果仍強制放入必帶物品，請減少必帶或提高限額。</p>";
+  }
+  html += '<div class="grid grid3">' +
+    '<div><div class="big">' + r.totalValue + '</div><div class="small">總價值（全部物品 ' + r.allValue +
+      "，帶走 " + r.valueCapturedPct + "%）</div></div>" +
+    '<div><div class="big">' + r.selected.length + '</div><div class="small">帶走件數（共 ' +
+      (r.selected.length + r.leftOut.length) + " 件）</div></div>" +
+    '<div><div class="big">' + (r.efficiencyPerKg != null ? r.efficiencyPerKg : "—") +
+      '</div><div class="small">價值效率（分 / kg' +
+      (r.efficiencyPerL != null ? "；" + r.efficiencyPerL + " 分 / L" : "") + "）</div></div></div>";
+  html += fillBar("重量", r.totalWeight, r.capWeight, r.weightFillPct, "");
+  html += fillBar("體積", r.totalVolume, r.capVolume, r.volumeFillPct, "vol");
+  html += '<p class="small">剩餘空間：' + Math.max(0, r.slackWeight) + " kg / " + Math.max(0, r.slackVolume) +
+    " L。DP 離散化單位：" + r.discretization.wStep + " kg、" + r.discretization.vStep +
+    " L（物品向上取整，解保證不超限，但可能略保守）。</p>";
+
+  /* 帶走清單（依物品彙總） */
+  html += "<h3>✅ 帶走這些</h3><ul>";
+  state.items.forEach(function(it){
+    var n = r.selectedById[it.id] || 0;
+    if (!n) return;
+    html += "<li>" + esc(it.name) + (it.qty > 1 ? " × " + n + " / " + it.qty : "") +
+      ' <span class="tag">' + round2(it.weight * n) + " kg</span> <span class=\"tag\">" +
+      round2(it.volume * n) + ' L</span> <span class="tag">價值 ' + (it.value * n) + "</span>" +
+      (it.mustHave ? ' <span class="tag must">必帶</span>' : "") + "</li>";
+  });
+  html += "</ul>";
+
+  if (r.leftOutReasons.length){
+    html += "<h3>🚫 被留下來的（以及為什麼）</h3><ul>";
+    /* 彙總相同物品的副本原因 */
+    var grouped = {};
+    r.leftOutReasons.forEach(function(x){
+      var key = x.id + "|" + x.reason;
+      if (!grouped[key]) grouped[key] = { x: x, n: 0 };
+      grouped[key].n++;
+    });
+    Object.keys(grouped).forEach(function(key){
+      var g = grouped[key], x = g.x;
+      html += "<li><b>" + esc(x.name) + "</b>" + (g.n > 1 ? " × " + g.n : "") +
+        "（" + x.weight + " kg / " + x.volume + " L / 價值 " + x.value + "）— <b>" +
+        esc(x.reason) + "</b>。" + esc(x.detail) + "</li>";
+    });
+    html += "</ul>";
+  } else {
+    html += '<p class="good">🎉 全部裝得下，沒有任何物品被留下。</p>';
+  }
+  if (r.sensitivity && (r.sensitivity.plus1kg > 0 || r.sensitivity.plus5L > 0)){
+    html += '<p class="small">💡 敏感度：若重量上限多 1 kg，可多帶走價值 ' + r.sensitivity.plus1kg +
+      " 分的物品；若體積多 5 L，可多帶走 " + r.sensitivity.plus5L +
+      " 分。可以據此決定要不要加購行李或換大一點的箱子。</p>";
+  }
+  box.innerHTML = html;
+  return r;
+}
+function renderAll(){ renderItems(); renderResult(); }
+
+function init(){
+  $("airline").innerHTML = AIRLINES.map(function(a){
+    return '<option value="' + a.id + '">' + esc(a.name) + "</option>";
+  }).join("");
+  $("preset-btns").innerHTML = Object.keys(PRESETS).map(function(name){
+    return '<button class="small-btn ghost" data-preset="' + esc(name) + '">' + esc(name) + "</button>";
+  }).join("");
+  $("preset-btns").querySelectorAll("[data-preset]").forEach(function(b){
+    b.addEventListener("click", function(){ loadPreset(b.getAttribute("data-preset")); renderAll(); });
+  });
+
+  if (!load() || !state.items.length) loadPreset("城市旅遊 4 天");
+  $("airline").value = AIRLINES.some(function(a){ return a.id === state.airlineId; }) ? state.airlineId : "custom";
+  $("cap-weight").value = state.capWeight;
+  $("cap-volume").value = state.capVolume;
+  updateAirlineNote();
+
+  $("airline").addEventListener("change", function(){
+    var a = AIRLINES.find(function(x){ return x.id === $("airline").value; });
+    state.airlineId = a.id;
+    if (a.weightKg != null){ $("cap-weight").value = a.weightKg; $("cap-volume").value = a.volumeL; }
+    updateAirlineNote(); save(); renderResult();
+  });
+  ["cap-weight","cap-volume"].forEach(function(id){
+    $(id).addEventListener("input", function(){
+      state.airlineId = "custom"; $("airline").value = "custom"; updateAirlineNote();
+      renderResult(); save();
+    });
+  });
+  $("btn-solve").addEventListener("click", renderResult);
+  $("btn-add").addEventListener("click", function(){
+    var name = $("f-name").value.trim();
+    if (!name){ $("add-msg").textContent = "請先輸入物品名稱。"; return; }
+    var it = addItem({ name: name, weight: +$("f-weight").value, volume: +$("f-volume").value,
+                       value: +$("f-value").value, qty: 1, mustHave: false });
+    $("add-msg").textContent = "已加入「" + it.name + "」。";
+    $("f-name").value = "";
+    renderAll();
+  });
+  $("btn-clear").addEventListener("click", function(){ state.items = []; save(); renderAll(); });
+  $("btn-export").addEventListener("click", function(){
+    renderResult(); /* 同步限額到 state */
+    $("io-text").value = exportJSON();
+    $("io-msg").textContent = "已匯出 " + state.items.length + " 種物品。";
+  });
+  $("btn-import").addEventListener("click", function(){
+    try {
+      var n = importJSON($("io-text").value);
+      $("cap-weight").value = state.capWeight;
+      $("cap-volume").value = state.capVolume;
+      $("airline").value = AIRLINES.some(function(a){ return a.id === state.airlineId; }) ? state.airlineId : "custom";
+      updateAirlineNote();
+      $("io-msg").textContent = "匯入成功，共 " + n + " 種物品。";
+      renderAll();
+    } catch(e){ $("io-msg").textContent = "匯入失敗：" + e.message; }
+  });
+  renderAll();
+}
+function updateAirlineNote(){
+  var a = AIRLINES.find(function(x){ return x.id === $("airline").value; });
+  $("airline-note").textContent = a ? a.note : "";
+}
+/* script 位於 body 結尾，DOM 元素已存在，直接初始化 */
+if (typeof document !== "undefined" && document.getElementById("btn-solve")) init();
+
+window.__app = {
+  state: state, AIRLINES: AIRLINES, PRESETS: PRESETS,
+  normalizeItem: normalizeItem, chooseSteps: chooseSteps,
+  solveKnapsack: solveKnapsack, solveValueOnly: solveValueOnly,
+  loadPreset: loadPreset, addItem: addItem, removeItem: removeItem,
+  exportJSON: exportJSON, importJSON: importJSON, renderAll: renderAll, renderResult: renderResult
+};
+</script>
+</body>
+</html>
